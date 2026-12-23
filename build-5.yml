@@ -1,0 +1,38 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Find project files
+        run: |
+          echo "Files in the repository:"; find . -type f -not -path './.git/*'
+          for z in royal-chess-android*.zip; do [ -f "$z" ] && unzip -o "$z" -x '.github/*'; done
+          for f in www.zip icons.zip package.json capacitor.config.json; do
+            [ -f "$f" ] && continue
+            found=$(find . -type f -iname "${f%.*}*.${f##*.}" -not -path './.git/*' | head -n 1)
+            if [ -z "$found" ]; then echo "::error::$f is missing from the repository"; exit 1; fi
+            cp "$found" "$f"
+          done
+      - run: unzip -o www.zip -d www && test -f www/index.html && npm install
+      - name: Bundle libraries and fonts for offline use
+        run: |
+          mkdir -p www/vendor/fonts
+          cp node_modules/chess.js/dist/esm/chess.js www/vendor/chess.js
+          cp node_modules/animejs/lib/anime.min.js www/vendor/
+          for f in cairo poppins montserrat noto-sans-sc; do
+            mkdir -p www/vendor/fonts/$f
+            cp -r node_modules/@fontsource/$f/files node_modules/@fontsource/$f/400.css node_modules/@fontsource/$f/700.css www/vendor/fonts/$f/
+            printf '@import "%s/400.css";\n@import "%s/700.css";\n' $f $f >> www/vendor/fonts/fonts.css
+          done
+          sed -i 's#https://cdn.jsdelivr.net/npm/chess.js@1.0.0/+esm#../../vendor/chess.js#' www/js/*/*.js
+          sed -i 's#https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.min.js#vendor/anime.min.js#; s#https://fonts.googleapis.com/css2[^"]*#vendor/fonts/fonts.css#' www/index.html
+      - run: npx cap add android && unzip -o icons.zip -d android/app/src/main/res && npx cap sync android
+      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: royal-chess-apk, path: android/app/build/outputs/apk/debug/app-debug.apk }
